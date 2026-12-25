@@ -30,7 +30,9 @@
 ### 資料庫
 - [ ] `docker compose config` 成功。
 - [ ] PostgreSQL 容器健康檢查通過。
+- [ ] GitHub Actions PostgreSQL job 成功啟動 PostgreSQL 17。
 - [ ] 初始 migration 可建立資料表。
+- [ ] 初始 migration 重複執行仍成功（idempotency）。
 - [ ] 資料來源預設未啟用，授權審查欄位存在。
 - [ ] 歷史行情與 ETF 持股可保留來源及時間版本。
 
