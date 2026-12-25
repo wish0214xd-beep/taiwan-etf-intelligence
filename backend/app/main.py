@@ -37,6 +37,26 @@ def health_check() -> dict[str, str]:
     }
 
 
+@app.get("/api/v1/market-data/sources", tags=["Market Data"])
+def market_data_sources() -> dict[str, object]:
+    """Describe configured sources without implying that data ingestion is enabled."""
+    return {
+        "sources": [
+            {
+                "code": "TWSE_OPENAPI",
+                "name": "臺灣證券交易所 OpenAPI",
+                "base_url": "https://openapi.twse.com.tw/v1",
+                "dataset": "/exchangeReport/STOCK_DAY_ALL",
+                "refresh_type": "latest_daily_snapshot",
+                "enabled": False,
+                "usage_terms_reviewed": False,
+                "public_redistribution_approved": False,
+                "note": "尚未完成公開再散布授權確認；目前不啟用自動擷取。",
+            }
+        ]
+    }
+
+
 @app.get("/", include_in_schema=False)
 def root() -> dict[str, str]:
     return {
