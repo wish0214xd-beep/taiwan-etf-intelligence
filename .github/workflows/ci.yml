@@ -41,3 +41,48 @@ jobs:
       - name: Run tests
         working-directory: backend
         run: pytest
+
+  database:
+    name: PostgreSQL schema validation
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: tw_etf_intelligence
+          POSTGRES_USER: tw_etf_app
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tw_etf_app -d tw_etf_intelligence"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Docker Compose configuration
+        env:
+          POSTGRES_PASSWORD: ci-only-password
+        run: docker compose config --quiet
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+      - name: Apply initial schema
+        env:
+          PGPASSWORD: ci-only-password
+        run: |
+          psql -h 127.0.0.1 -U tw_etf_app -d tw_etf_intelligence \
+            -v ON_ERROR_STOP=1 -f database/migrations/001_initial.sql
+      - name: Verify required tables and migration idempotency
+        env:
+          PGPASSWORD: ci-only-password
+        run: |
+          # Applying the initial migration twice must remain safe.
+          psql -h 127.0.0.1 -U tw_etf_app -d tw_etf_intelligence \
+            -v ON_ERROR_STOP=1 -f database/migrations/001_initial.sql
+          actual="$(psql -h 127.0.0.1 -U tw_etf_app -d tw_etf_intelligence -Atc \
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('data_sources', 'instruments', 'daily_quotes', 'etf_holdings', 'ingestion_runs')")"
+          test "$actual" = "5"
+          echo "Verified $actual required tables."
