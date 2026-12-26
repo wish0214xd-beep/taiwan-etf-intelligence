@@ -23,7 +23,8 @@ import {
   TrendingUp,
   X,
 } from "lucide-react";
-import { fetchApiHealth } from "./lib/api";
+import { fetchApiHealth, fetchEtfQuotes, fetchInstruments } from "./lib/api";
+import type { EtfQuotesResponse, Instrument } from "./lib/api";
 
 type ThemeMode = "light" | "dark";
 type ApiState = "checking" | "online" | "offline";
@@ -75,6 +76,12 @@ function App() {
   const [apiMessage, setApiMessage] = useState("正在檢查 API 連線");
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [quoteState, setQuoteState] = useState<ApiState>("checking");
+  const [quotes, setQuotes] = useState<EtfQuotesResponse | null>(null);
+  const [quoteError, setQuoteError] = useState("");
+  const [instruments, setInstruments] = useState<Instrument[]>([]);
+  const [instrumentState, setInstrumentState] = useState<ApiState>("checking");
+  const [instrumentError, setInstrumentError] = useState("");
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -115,6 +122,49 @@ function App() {
     return plannedModules.filter((module) =>
       `${module.title} ${module.description} ${module.phase}`.toLowerCase().includes(normalized),
     );
+  }, [query]);
+
+  const loadQuotes = async (signal?: AbortSignal) => {
+    setQuoteState("checking");
+    setQuoteError("");
+    try {
+      const result = await fetchEtfQuotes("0050", 10, signal);
+      setQuotes(result);
+      setQuoteState("online");
+    } catch (error: unknown) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      setQuotes(null);
+      setQuoteState("offline");
+      setQuoteError(error instanceof Error ? error.message : "行情資料讀取失敗");
+    }
+  };
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadQuotes(controller.signal);
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setInstrumentState("checking");
+    setInstrumentError("");
+
+    fetchInstruments(query, 20, controller.signal)
+      .then((result) => {
+        setInstruments(result.data);
+        setInstrumentState("online");
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.name === "AbortError") return;
+        setInstruments([]);
+        setInstrumentState("offline");
+        setInstrumentError(
+          error instanceof Error ? error.message : "ETF 商品目錄讀取失敗",
+        );
+      });
+
+    return () => controller.abort();
   }, [query]);
 
   const closeMenu = () => setMenuOpen(false);
@@ -237,19 +287,123 @@ function App() {
               </div>
               <span className="section-count">原型標的 01</span>
             </div>
+            <article className="market-data-card" aria-label="0050 行情資料">
+              <div className="market-data-header">
+                <div>
+                  <div className="market-data-kicker">MARKET DATA · 0050</div>
+                  <h3>元大台灣 50 行情</h3>
+                  <p>僅顯示通過公開授權及資料品質檢查的報價。</p>
+                </div>
+                <button
+                  className="market-refresh-button"
+                  onClick={() => void loadQuotes()}
+                  disabled={quoteState === "checking"}
+                  aria-label="重新載入 0050 行情"
+                >
+                  <RefreshCw size={15} />
+                  重新載入
+                </button>
+              </div>
+              <div className="market-data-status">
+                <span className={`market-data-indicator ${quoteState === "online" ? "indicator-online" : quoteState === "offline" ? "indicator-offline" : ""}`} />
+                {quoteState === "checking"
+                  ? "正在查詢資料庫"
+                  : quoteState === "offline"
+                    ? "行情 API 無法連線"
+                    : quotes?.count
+                      ? `已取得 ${quotes.count} 筆有效報價`
+                      : "資料庫連線正常 · 尚無可公開行情"}
+                <span className="market-data-limit">最多顯示最新 10 筆</span>
+              </div>
+              {quoteState === "checking" ? (
+                <div className="market-data-empty">正在讀取 0050 行情資料……</div>
+              ) : quoteState === "offline" ? (
+                <div className="market-data-empty">
+                  <strong>暫時無法取得行情資料</strong>
+                  <p>{quoteError}</p>
+                </div>
+              ) : quotes?.data.length ? (
+                <div className="market-table-wrap">
+                  <table className="market-table">
+                    <thead>
+                      <tr>
+                        <th>交易日</th>
+                        <th>開盤</th>
+                        <th>最高</th>
+                        <th>最低</th>
+                        <th>收盤</th>
+                        <th>成交量</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {quotes.data.slice(0, 10).map((quote) => (
+                        <tr key={`${quote.trade_date}-${quote.source_code}`}>
+                          <td>{quote.trade_date.replaceAll("-", "/")}</td>
+                          <td>{formatMarketNumber(quote.open_price)}</td>
+                          <td>{formatMarketNumber(quote.high_price)}</td>
+                          <td>{formatMarketNumber(quote.low_price)}</td>
+                          <td className="market-close-price">{formatMarketNumber(quote.close_price)}</td>
+                          <td>{formatMarketNumber(quote.volume, 0)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="market-data-empty">
+                  <strong>目前沒有符合公開授權及資料品質條件的行情資料。</strong>
+                  <p>{quotes?.message ?? "尚無可用報價。"}</p>
+                  <span>資料來源保持停用；取得書面授權並通過品質檢查後才會顯示市場報價。</span>
+                </div>
+              )}
+            </article>
             <div className="search-box">
               <Search size={18} />
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="搜尋研究模組或 ETF（例如：0050）"
-                aria-label="搜尋研究模組"
+                placeholder="搜尋 ETF 代號或名稱（例如：0050、元大）"
+                aria-label="搜尋 ETF 代號或名稱"
               />
               {query && <button className="clear-search" onClick={() => setQuery("")}>清除</button>}
             </div>
             {query.trim() && (
-              <p className="search-hint">目前搜尋此原型工作台的功能模組；完整 ETF 搜尋將在後續階段接入資料庫。</p>
+              <p className="search-hint">ETF 商品目錄直接查詢 PostgreSQL；下方研究模組也會依關鍵字篩選。</p>
             )}
+            <div className="instrument-directory">
+              <div className="instrument-directory-heading">
+                <strong>資料庫 ETF 商品目錄</strong>
+                <span>{instrumentState === "online" ? `${instruments.length} 筆結果` : "查詢狀態"}</span>
+              </div>
+              {instrumentState === "checking" ? (
+                <div className="instrument-empty">正在查詢商品目錄……</div>
+              ) : instrumentState === "offline" ? (
+                <div className="instrument-empty">
+                  <strong>商品目錄暫時無法讀取</strong>
+                  <p>{instrumentError}</p>
+                </div>
+              ) : instruments.length ? (
+                <div className="instrument-list">
+                  {instruments.map((instrument) => (
+                    <article className="instrument-row" key={instrument.symbol}>
+                      <div className="instrument-symbol">{instrument.symbol}</div>
+                      <div className="instrument-description">
+                        <strong>{instrument.name_zh}</strong>
+                        {instrument.name_en && <span>{instrument.name_en}</span>}
+                      </div>
+                      <div className="instrument-meta">
+                        <span>{instrument.instrument_type}</span>
+                        <span>{instrument.exchange_code}</span>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="instrument-empty">
+                  目前資料庫沒有符合條件的啟用商品。
+                </div>
+              )}
+            </div>
             <div className="module-grid">
               {filteredModules.length ? filteredModules.map((module) => {
                 const Icon = module.icon;
@@ -290,10 +444,23 @@ function App() {
                 </span>
               </div>
               <div className="service-row">
-                <span>PostgreSQL</span><span className="service-pending">待啟動與驗收</span>
+                <span>PostgreSQL</span>
+                <span className={quoteState === "online" ? "service-ok" : "service-pending"}>
+                  {quoteState === "online" ? <CheckCircle2 size={15} /> : <Activity size={15} />}
+                  {quoteState === "online" ? "資料庫查詢正常" : quoteState === "offline" ? "資料庫查詢失敗" : "連線檢查中"}
+                </span>
               </div>
               <div className="service-row">
-                <span>市場行情</span><span className="service-pending">尚未接入</span>
+                <span>市場行情</span>
+                <span className="service-pending">
+                  {quoteState === "checking"
+                    ? "讀取中"
+                    : quoteState === "offline"
+                      ? "查詢失敗"
+                      : quotes?.count
+                        ? `取得 ${quotes.count} 筆有效報價`
+                        : "尚無符合授權條件的公開行情"}
+                </span>
               </div>
             </article>
 
@@ -367,6 +534,11 @@ function App() {
       </main>
     </div>
   );
+}
+
+function formatMarketNumber(value: number | null, maximumFractionDigits = 2): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat("zh-TW", { maximumFractionDigits }).format(value);
 }
 
 function MetricCard({ label, value, note, icon }: {
