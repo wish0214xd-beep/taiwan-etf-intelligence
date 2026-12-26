@@ -69,11 +69,24 @@ def list_instruments(
 ) -> dict[str, object]:
     """List active ETF/instrument master records stored in the local database."""
     normalized_query = q.strip() if q and q.strip() else None
-    pattern = f"%{normalized_query}%" if normalized_query else None
+
+    conditions = ["is_active = TRUE"]
+    params: dict[str, object] = {"limit": limit}
+
+    if normalized_query:
+        conditions.append("""
+            (
+                LOWER(symbol) LIKE LOWER(:pattern)
+                OR LOWER(name_zh) LIKE LOWER(:pattern)
+                OR LOWER(COALESCE(name_en, '')) LIKE LOWER(:pattern)
+            )
+        """)
+        params["pattern"] = f"%{normalized_query}%"
+
+    where_clause = " AND ".join(conditions)
 
     rows = db.execute(
-        text(
-            """
+        text(f"""
             SELECT
                 symbol,
                 name_zh,
@@ -83,18 +96,11 @@ def list_instruments(
                 listing_date,
                 delisting_date
             FROM instruments
-            WHERE is_active = TRUE
-              AND (
-                    :pattern IS NULL
-                    OR LOWER(symbol) LIKE LOWER(:pattern)
-                    OR LOWER(name_zh) LIKE LOWER(:pattern)
-                    OR LOWER(COALESCE(name_en, '')) LIKE LOWER(:pattern)
-              )
+            WHERE {where_clause}
             ORDER BY symbol ASC
             LIMIT :limit
-            """
-        ),
-        {"pattern": pattern, "limit": limit},
+        """),
+        params,
     ).mappings().all()
 
     data = [dict(row) for row in rows]
