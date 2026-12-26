@@ -23,8 +23,8 @@ import {
   TrendingUp,
   X,
 } from "lucide-react";
-import { fetchApiHealth, fetchEtfQuotes } from "./lib/api";
-import type { EtfQuotesResponse } from "./lib/api";
+import { fetchApiHealth, fetchEtfQuotes, fetchInstruments } from "./lib/api";
+import type { EtfQuotesResponse, Instrument } from "./lib/api";
 
 type ThemeMode = "light" | "dark";
 type ApiState = "checking" | "online" | "offline";
@@ -79,6 +79,9 @@ function App() {
   const [quoteState, setQuoteState] = useState<ApiState>("checking");
   const [quotes, setQuotes] = useState<EtfQuotesResponse | null>(null);
   const [quoteError, setQuoteError] = useState("");
+  const [instruments, setInstruments] = useState<Instrument[]>([]);
+  const [instrumentState, setInstrumentState] = useState<ApiState>("checking");
+  const [instrumentError, setInstrumentError] = useState("");
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -141,6 +144,28 @@ function App() {
     void loadQuotes(controller.signal);
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setInstrumentState("checking");
+    setInstrumentError("");
+
+    fetchInstruments(query, 20, controller.signal)
+      .then((result) => {
+        setInstruments(result.data);
+        setInstrumentState("online");
+      })
+      .catch((error: unknown) => {
+        if (error instanceof Error && error.name === "AbortError") return;
+        setInstruments([]);
+        setInstrumentState("offline");
+        setInstrumentError(
+          error instanceof Error ? error.message : "ETF 商品目錄讀取失敗",
+        );
+      });
+
+    return () => controller.abort();
+  }, [query]);
 
   const closeMenu = () => setMenuOpen(false);
 
@@ -337,14 +362,48 @@ function App() {
               <input
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="搜尋研究模組或 ETF（例如：0050）"
-                aria-label="搜尋研究模組"
+                placeholder="搜尋 ETF 代號或名稱（例如：0050、元大）"
+                aria-label="搜尋 ETF 代號或名稱"
               />
               {query && <button className="clear-search" onClick={() => setQuery("")}>清除</button>}
             </div>
             {query.trim() && (
-              <p className="search-hint">目前搜尋此原型工作台的功能模組；完整 ETF 搜尋將在後續階段接入資料庫。</p>
+              <p className="search-hint">ETF 商品目錄直接查詢 PostgreSQL；下方研究模組也會依關鍵字篩選。</p>
             )}
+            <div className="instrument-directory">
+              <div className="instrument-directory-heading">
+                <strong>資料庫 ETF 商品目錄</strong>
+                <span>{instrumentState === "online" ? `${instruments.length} 筆結果` : "查詢狀態"}</span>
+              </div>
+              {instrumentState === "checking" ? (
+                <div className="instrument-empty">正在查詢商品目錄……</div>
+              ) : instrumentState === "offline" ? (
+                <div className="instrument-empty">
+                  <strong>商品目錄暫時無法讀取</strong>
+                  <p>{instrumentError}</p>
+                </div>
+              ) : instruments.length ? (
+                <div className="instrument-list">
+                  {instruments.map((instrument) => (
+                    <article className="instrument-row" key={instrument.symbol}>
+                      <div className="instrument-symbol">{instrument.symbol}</div>
+                      <div className="instrument-description">
+                        <strong>{instrument.name_zh}</strong>
+                        {instrument.name_en && <span>{instrument.name_en}</span>}
+                      </div>
+                      <div className="instrument-meta">
+                        <span>{instrument.instrument_type}</span>
+                        <span>{instrument.exchange_code}</span>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <div className="instrument-empty">
+                  目前資料庫沒有符合條件的啟用商品。
+                </div>
+              )}
+            </div>
             <div className="module-grid">
               {filteredModules.length ? filteredModules.map((module) => {
                 const Icon = module.icon;
