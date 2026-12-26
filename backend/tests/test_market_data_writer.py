@@ -1,8 +1,11 @@
 from datetime import date
-from unittest.mock import MagicMock, patch
 import json
+import os
+from unittest.mock import MagicMock, patch
 
 import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
 
 from app.market_data_writer import (
     DataIngestionError,
@@ -162,3 +165,172 @@ def test_extra_input_fields_are_not_passed_to_quote_insert():
     assert "untrusted_extra_field" not in quote_parameters
     assert quote_parameters["source_id"] == 7
     assert "raw_payload" not in quote_parameters
+
+
+def test_postgres_writer_archives_raw_rows_and_only_publishes_accepted_quotes(
+    monkeypatch,
+):
+    """Exercise the raw archive and quote writer against real PostgreSQL."""
+    if os.getenv("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
+        pytest.skip("PostgreSQL integration test is enabled in CI only.")
+
+    database_url = os.getenv("DATABASE_URL", "")
+    if not database_url.startswith("postgresql"):
+        pytest.fail("PostgreSQL integration test requires a PostgreSQL DATABASE_URL.")
+
+    engine = create_engine(database_url)
+    try:
+        with engine.connect() as connection:
+            transaction = connection.begin()
+            try:
+                connection.execute(
+                    text(
+                        """
+                        CREATE TEMPORARY TABLE data_sources (
+                            id BIGINT PRIMARY KEY,
+                            code VARCHAR(80) NOT NULL,
+                            enabled BOOLEAN NOT NULL,
+                            usage_terms_reviewed BOOLEAN NOT NULL,
+                            public_redistribution_approved BOOLEAN NOT NULL,
+                            authorization_confirmed_at TIMESTAMPTZ
+                        )
+                        """
+                    )
+                )
+                connection.execute(
+                    text(
+                        """
+                        CREATE TEMPORARY TABLE instruments (
+                            symbol VARCHAR(30) PRIMARY KEY,
+                            is_active BOOLEAN NOT NULL
+                        )
+                        """
+                    )
+                )
+                connection.execute(
+                    text(
+                        """
+                        CREATE TEMPORARY TABLE raw_market_records (
+                            id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                            ingestion_run_id BIGINT,
+                            source_id BIGINT NOT NULL,
+                            dataset_name VARCHAR(120) NOT NULL,
+                            symbol VARCHAR(30),
+                            source_trade_date DATE,
+                            source_published_at TIMESTAMPTZ,
+                            source_record_hash VARCHAR(128) NOT NULL,
+                            raw_payload JSONB NOT NULL,
+                            quality_status VARCHAR(20) NOT NULL,
+                            quality_notes TEXT,
+                            UNIQUE (source_id, dataset_name, source_record_hash)
+                        )
+                        """
+                    )
+                )
+                connection.execute(
+                    text(
+                        """
+                        CREATE TEMPORARY TABLE daily_quotes (
+                            id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                            symbol VARCHAR(30) NOT NULL,
+                            trade_date DATE NOT NULL,
+                            open_price NUMERIC(20, 6),
+                            high_price NUMERIC(20, 6),
+                            low_price NUMERIC(20, 6),
+                            close_price NUMERIC(20, 6),
+                            volume BIGINT,
+                            turnover NUMERIC(24, 4),
+                            source_id BIGINT NOT NULL,
+                            source_published_at TIMESTAMPTZ,
+                            source_record_hash VARCHAR(128) NOT NULL,
+                            quality_status VARCHAR(20) NOT NULL,
+                            quality_notes TEXT,
+                            UNIQUE (symbol, trade_date, source_id, source_record_hash)
+                        )
+                        """
+                    )
+                )
+                connection.execute(
+                    text(
+                        """
+                        INSERT INTO data_sources (
+                            id, code, enabled, usage_terms_reviewed,
+                            public_redistribution_approved, authorization_confirmed_at
+                        )
+                        VALUES (
+                            1, 'PG_TEST_SOURCE', TRUE, TRUE, TRUE,
+                            '2026-12-25T00:00:00+00:00'
+                        )
+                        """
+                    )
+                )
+                connection.execute(
+                    text(
+                        """
+                        INSERT INTO instruments (symbol, is_active)
+                        VALUES ('0050', TRUE)
+                        """
+                    )
+                )
+
+                test_session_local = sessionmaker(
+                    bind=connection,
+                    autoflush=False,
+                    autocommit=False,
+                    expire_on_commit=False,
+                    join_transaction_mode="create_savepoint",
+                )
+                monkeypatch.setattr(
+                    "app.market_data_writer.SessionLocal",
+                    test_session_local,
+                )
+
+                valid_record = make_record(source_record_hash="pg-valid-hash")
+                rejected_record = make_record(
+                    source_record_hash="pg-rejected-hash",
+                    quality_status="rejected",
+                    quality_notes="OHLC relationship check failed.",
+                )
+
+                inserted = save_market_record(
+                    valid_record,
+                    source_code="PG_TEST_SOURCE",
+                )
+                rejected = save_market_record(
+                    rejected_record,
+                    source_code="PG_TEST_SOURCE",
+                )
+                duplicate = save_market_record(
+                    valid_record,
+                    source_code="PG_TEST_SOURCE",
+                )
+
+                raw_rows = connection.execute(
+                    text(
+                        """
+                        SELECT quality_status, raw_payload ->> 'Code' AS source_code
+                        FROM raw_market_records
+                        ORDER BY source_record_hash
+                        """
+                    )
+                ).mappings().all()
+                quote_count = connection.execute(
+                    text("SELECT COUNT(*) FROM daily_quotes")
+                ).scalar_one()
+
+                assert inserted["status"] == "inserted"
+                assert inserted["raw_record_id"] is not None
+                assert rejected["status"] == "rejected"
+                assert rejected["raw_record_id"] is not None
+                assert duplicate["status"] == "duplicate"
+                assert len(raw_rows) == 2
+                assert all(row["source_code"] == "0050" for row in raw_rows)
+                assert {row["quality_status"] for row in raw_rows} == {
+                    "valid",
+                    "rejected",
+                }
+                assert quote_count == 1
+            finally:
+                transaction.rollback()
+    finally:
+        engine.dispose()
