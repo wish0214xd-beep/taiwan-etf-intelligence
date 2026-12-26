@@ -61,6 +61,50 @@ def market_data_sources() -> dict[str, object]:
     }
 
 
+@app.get("/api/v1/instruments", tags=["Instruments"])
+def list_instruments(
+    q: str | None = Query(None, min_length=1, max_length=100),
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """List active ETF/instrument master records stored in the local database."""
+    normalized_query = q.strip() if q and q.strip() else None
+    pattern = f"%{normalized_query}%" if normalized_query else None
+
+    rows = db.execute(
+        text(
+            """
+            SELECT
+                symbol,
+                name_zh,
+                name_en,
+                instrument_type,
+                exchange_code,
+                listing_date,
+                delisting_date
+            FROM instruments
+            WHERE is_active = TRUE
+              AND (
+                    :pattern IS NULL
+                    OR LOWER(symbol) LIKE LOWER(:pattern)
+                    OR LOWER(name_zh) LIKE LOWER(:pattern)
+                    OR LOWER(COALESCE(name_en, '')) LIKE LOWER(:pattern)
+              )
+            ORDER BY symbol ASC
+            LIMIT :limit
+            """
+        ),
+        {"pattern": pattern, "limit": limit},
+    ).mappings().all()
+
+    data = [dict(row) for row in rows]
+    return {
+        "count": len(data),
+        "query": normalized_query,
+        "data": data,
+    }
+
+
 @app.get("/api/v1/market-data/quotes/{symbol}", tags=["Market Data"])
 def public_market_quotes(
     symbol: str = PathParam(
