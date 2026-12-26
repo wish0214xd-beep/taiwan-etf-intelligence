@@ -35,6 +35,7 @@ def test_normalize_0050_snapshot_row() -> None:
     assert row["volume"] == 1_234_000
     assert row["quality_status"] == "valid"
     assert len(row["source_record_hash"]) == 64
+    assert row["raw_payload"]["Code"] == "0050"
 
 
 def test_ignore_other_symbols() -> None:
@@ -72,3 +73,34 @@ def test_invalid_ohlc_is_rejected() -> None:
 
 def test_roc_date_without_slashes() -> None:
     assert parse_trade_date("1151226") == date(2026, 12, 26)
+
+
+
+def test_negative_values_are_rejected_even_when_ohlc_is_incomplete() -> None:
+    row = normalize_twse_daily_record(
+        {
+            "Code": "0050",
+            "OpeningPrice": "-1",
+            "TradeVolume": "-100",
+        },
+        trade_date=date(2026, 12, 25),
+    )
+
+    assert row is not None
+    assert row["quality_status"] == "rejected"
+    assert "open_price" in row["quality_notes"]
+    assert "volume" in row["quality_notes"]
+
+
+def test_non_finite_numeric_values_are_rejected() -> None:
+    with pytest.raises(ValueError, match="Non-finite numeric value"):
+        normalize_twse_daily_record(
+            {
+                "Code": "0050",
+                "OpeningPrice": "NaN",
+                "HighestPrice": "61",
+                "LowestPrice": "59",
+                "ClosingPrice": "60",
+            },
+            trade_date=date(2026, 12, 25),
+        )

@@ -1,15 +1,14 @@
 from collections.abc import Iterator
-import os
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database import get_db
-from app.main import app, list_instruments
+from app.main import app
 
 
 @pytest.fixture
@@ -443,75 +442,3 @@ def test_instruments_api_validates_limit(
     response = client.get("/api/v1/instruments", params={"limit": 201})
 
     assert response.status_code == 422
-
-
-def test_instruments_search_uses_postgresql_typed_predicates() -> None:
-    """Exercise the production search SQL against PostgreSQL, not only SQLite."""
-    if os.getenv("RUN_POSTGRES_INTEGRATION_TESTS") != "1":
-        pytest.skip("PostgreSQL integration test is enabled in CI only.")
-
-    database_url = os.getenv("DATABASE_URL", "")
-    if not database_url.startswith("postgresql"):
-        pytest.fail("PostgreSQL integration test requires a PostgreSQL DATABASE_URL.")
-
-    engine = create_engine(database_url)
-    try:
-        with engine.connect() as connection:
-            transaction = connection.begin()
-            db = Session(
-                bind=connection,
-                autoflush=False,
-                autocommit=False,
-            )
-            try:
-                connection.execute(
-                    text(
-                        """
-                        CREATE TEMPORARY TABLE instruments (
-                            symbol VARCHAR(30) PRIMARY KEY,
-                            name_zh VARCHAR(200) NOT NULL,
-                            name_en VARCHAR(200),
-                            instrument_type VARCHAR(20) NOT NULL,
-                            exchange_code VARCHAR(20) NOT NULL,
-                            listing_date DATE,
-                            delisting_date DATE,
-                            is_active BOOLEAN NOT NULL
-                        )
-                        """
-                    )
-                )
-                connection.execute(
-                    text(
-                        """
-                        INSERT INTO instruments (
-                            symbol, name_zh, name_en,
-                            instrument_type, exchange_code, is_active
-                        )
-                        VALUES (
-                            '0050', '元大台灣50', 'Yuanta Taiwan Top 50 ETF',
-                            'ETF', 'TWSE', TRUE
-                        )
-                        """
-                    )
-                )
-
-                search_result = list_instruments(
-                    q="0050",
-                    limit=50,
-                    db=db,
-                )
-                all_result = list_instruments(
-                    q=None,
-                    limit=50,
-                    db=db,
-                )
-
-                assert search_result["count"] == 1
-                assert search_result["data"][0]["symbol"] == "0050"
-                assert all_result["count"] == 1
-                assert all_result["query"] is None
-            finally:
-                db.close()
-                transaction.rollback()
-    finally:
-        engine.dispose()

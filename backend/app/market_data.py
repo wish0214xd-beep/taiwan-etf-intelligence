@@ -57,9 +57,14 @@ def _decimal(value: Any, field_name: str) -> Decimal | None:
     if raw in ("", "--", "---", "N/A", "除權息", "X"):
         return None
     try:
-        return Decimal(raw)
+        parsed = Decimal(raw)
     except InvalidOperation as exc:
         raise ValueError(f"Invalid numeric value for {field_name}: {value}") from exc
+
+    if not parsed.is_finite():
+        raise ValueError(f"Non-finite numeric value for {field_name}: {value}")
+
+    return parsed
 
 
 def normalize_twse_daily_record(
@@ -92,21 +97,35 @@ def normalize_twse_daily_record(
     turnover = _decimal(_first(record, "TradeValue", "成交金額", "Turnover"), "turnover")
 
     prices = (open_price, high_price, low_price, close_price)
-    if any(value is None for value in prices):
+
+    if volume_value is not None and volume_value != volume_value.to_integral_value():
+        raise ValueError("Trading volume must be an integer number of shares.")
+
+    negative_fields = [
+        field_name
+        for field_name, value in (
+            ("open_price", open_price),
+            ("high_price", high_price),
+            ("low_price", low_price),
+            ("close_price", close_price),
+            ("volume", volume_value),
+            ("turnover", turnover),
+        )
+        if value is not None and value < 0
+    ]
+
+    if negative_fields:
+        quality_status = "rejected"
+        quality_notes = "Negative numeric values: " + ", ".join(negative_fields)
+    elif any(value is None for value in prices):
         quality_status = "warning"
         quality_notes = "One or more OHLC values are missing; record requires review."
     elif high_price < low_price or high_price < max(open_price, close_price) or low_price > min(open_price, close_price):
         quality_status = "rejected"
         quality_notes = "OHLC relationship check failed."
-    elif volume_value is not None and volume_value < 0:
-        quality_status = "rejected"
-        quality_notes = "Negative trading volume."
     else:
         quality_status = "valid"
         quality_notes = None
-
-    if volume_value is not None and volume_value != volume_value.to_integral_value():
-        raise ValueError("Trading volume must be an integer number of shares.")
 
     canonical = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
     record_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -122,6 +141,8 @@ def normalize_twse_daily_record(
         "volume": int(volume_value) if volume_value is not None else None,
         "turnover": turnover,
         "source_record_hash": record_hash,
+        "raw_payload": dict(record),
+        "source_published_at": None,
         "quality_status": quality_status,
         "quality_notes": quality_notes,
     }

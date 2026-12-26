@@ -36,7 +36,7 @@ Official references:
 
 ## Current implementation boundary
 
-The first engineering increment provides a pure normalizer and tests only. It does not call the exchange, write market records, infer a missing trade date, or expose quote values publicly. The normalizer requires a trade date from a verified source/context and rejects malformed OHLC relationships. The actual provider field mapping and legal gate must be verified before live ingestion is enabled.
+The current engineering increment provides a pure normalizer, a gated writer, a raw-source archive table, and tests. It does not call the exchange or expose quote values publicly. The normalizer requires a trade date from a verified source/context, rejects non-finite and negative numeric values, and marks malformed OHLC relationships rejected. When a source is authorized, the writer archives the raw JSON payload and quality result; rejected records are retained for review but are not promoted into normalized daily quotes. The actual provider field mapping and legal gate must be verified before live ingestion is enabled.
 
 ## Acceptance criteria for this increment
 
@@ -46,3 +46,5 @@ The first engineering increment provides a pure normalizer and tests only. It do
 4. Missing trade dates fail closed.
 5. Invalid OHLC relationships are marked rejected.
 6. API source catalogue clearly reports that ingestion and redistribution are not approved.
+7. Raw source JSON and quality outcomes have a dedicated archive schema.
+8. Rejected observations are retained in the raw archive but are excluded from normalized public quote records.

@@ -9,7 +9,7 @@ Browser (React + TypeScript)
         v
 FastAPI application
         |
-        +---- PostgreSQL (normalized metadata and research records)
+        +---- PostgreSQL (normalized metadata, raw-source archive and research records)
         |
         +---- Parquet files (historical and ML datasets; later phase)
         |
@@ -38,7 +38,8 @@ The health endpoint does not claim that PostgreSQL or market data is connected.
 
 - `data_sources`: source identity, access mode, terms review and enablement.
 - `instruments`: ETF, stock and index master list.
-- `daily_quotes`: source-attributed daily market observations, with revision hashes.
+- `raw_market_records`: immutable-by-application source payload archive, source hash, dataset, fetch time, trade date and quality result.
+- `daily_quotes`: source-attributed normalized daily market observations, with revision hashes.
 - `etf_holdings`: dated historical holding weights.
 - `ingestion_runs`: ingestion status, counts and error summary.
 

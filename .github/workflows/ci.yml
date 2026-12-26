@@ -86,20 +86,29 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes postgresql-client
-      - name: Apply initial schema
+      - name: Apply all database migrations
         env:
           PGPASSWORD: ci-only-password
         run: |
-          psql -h 127.0.0.1 -U tw_etf_app -d tw_etf_intelligence \
-            -v ON_ERROR_STOP=1 -f database/migrations/001_initial.sql
-      - name: Verify required tables and migration idempotency
+          for migration in database/migrations/*.sql; do
+            echo "Applying $migration"
+            psql -h 127.0.0.1 -U tw_etf_app -d tw_etf_intelligence \
+              -v ON_ERROR_STOP=1 -f "$migration"
+          done
+      - name: Verify migration idempotency and required schema
         env:
           PGPASSWORD: ci-only-password
         run: |
-          # Applying the initial migration twice must remain safe.
-          psql -h 127.0.0.1 -U tw_etf_app -d tw_etf_intelligence \
-            -v ON_ERROR_STOP=1 -f database/migrations/001_initial.sql
-          actual="$(psql -h 127.0.0.1 -U tw_etf_app -d tw_etf_intelligence -Atc \
-            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('data_sources', 'instruments', 'daily_quotes', 'etf_holdings', 'ingestion_runs')")"
-          test "$actual" = "5"
-          echo "Verified $actual required tables."
+          # Reapplying every migration must remain safe.
+          for migration in database/migrations/*.sql; do
+            echo "Reapplying $migration"
+            psql -h 127.0.0.1 -U tw_etf_app -d tw_etf_intelligence \
+              -v ON_ERROR_STOP=1 -f "$migration"
+          done
+          actual_tables="$(psql -h 127.0.0.1 -U tw_etf_app -d tw_etf_intelligence -Atc \
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('data_sources', 'instruments', 'daily_quotes', 'etf_holdings', 'ingestion_runs', 'raw_market_records')")"
+          test "$actual_tables" = "6"
+          permission_columns="$(psql -h 127.0.0.1 -U tw_etf_app -d tw_etf_intelligence -Atc \
+            "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'data_sources' AND column_name IN ('public_redistribution_approved', 'authorization_confirmed_at', 'authorization_notes')")"
+          test "$permission_columns" = "3"
+          echo "Verified $actual_tables required tables and $permission_columns permission columns."
