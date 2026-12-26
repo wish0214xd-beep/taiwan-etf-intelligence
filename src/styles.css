@@ -318,3 +318,107 @@ h1 { margin: 10px 0 6px; font-size: clamp(25px, 3vw, 32px); letter-spacing: -.8p
   .market-data-limit { width: 100%; margin-left: 15px; }
   .market-table th, .market-table td { padding: 9px 10px; }
 }
+
+
+/* Database-backed ETF instrument directory */
+.instrument-directory {
+  margin-top: 14px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+}
+.instrument-directory-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  background: var(--surface-soft);
+  border-bottom: 1px solid var(--border);
+}
+.instrument-directory-heading strong {
+  font-size: 10px;
+}
+.instrument-directory-heading span {
+  color: var(--muted);
+  font-size: 9px;
+}
+.instrument-list {
+  display: grid;
+}
+.instrument-row {
+  min-height: 61px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.instrument-row:last-child {
+  border-bottom: 0;
+}
+.instrument-symbol {
+  width: 51px;
+  flex: 0 0 auto;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.instrument-description {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.instrument-description strong {
+  color: var(--text);
+  font-size: 10px;
+}
+.instrument-description span {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.instrument-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.instrument-meta span {
+  padding: 4px 6px;
+  color: var(--muted);
+  background: var(--surface-muted);
+  border-radius: 5px;
+  font-size: 8px;
+}
+.instrument-empty {
+  padding: 17px 16px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.7;
+}
+.instrument-empty strong {
+  color: var(--text);
+}
+.instrument-empty p {
+  margin: 4px 0 0;
+}
+
+@media (max-width: 560px) {
+  .instrument-row {
+    gap: 9px;
+    padding-inline: 12px;
+  }
+  .instrument-symbol {
+    width: 45px;
+    font-size: 11px;
+  }
+  .instrument-meta {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+}
