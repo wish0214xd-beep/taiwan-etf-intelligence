@@ -38,6 +38,22 @@ def api_test_context() -> Iterator[tuple[TestClient, Any]]:
         connection.execute(
             text(
                 """
+                CREATE TABLE instruments (
+                    symbol TEXT PRIMARY KEY,
+                    name_zh TEXT NOT NULL,
+                    name_en TEXT,
+                    instrument_type TEXT NOT NULL,
+                    exchange_code TEXT NOT NULL,
+                    listing_date DATE,
+                    delisting_date DATE,
+                    is_active BOOLEAN NOT NULL
+                )
+                """
+            )
+        )
+        connection.execute(
+            text(
+                """
                 CREATE TABLE daily_quotes (
                     id INTEGER PRIMARY KEY,
                     symbol TEXT NOT NULL,
@@ -79,6 +95,49 @@ def api_test_context() -> Iterator[tuple[TestClient, Any]]:
     finally:
         app.dependency_overrides.pop(get_db, None)
         engine.dispose()
+
+
+def _insert_instrument(
+    session_factory: Any,
+    *,
+    symbol: str,
+    name_zh: str,
+    name_en: str | None = None,
+    instrument_type: str = "ETF",
+    exchange_code: str = "TWSE",
+    is_active: bool = True,
+) -> None:
+    with session_factory.begin() as db:
+        db.execute(
+            text(
+                """
+                INSERT INTO instruments (
+                    symbol,
+                    name_zh,
+                    name_en,
+                    instrument_type,
+                    exchange_code,
+                    is_active
+                )
+                VALUES (
+                    :symbol,
+                    :name_zh,
+                    :name_en,
+                    :instrument_type,
+                    :exchange_code,
+                    :is_active
+                )
+                """
+            ),
+            {
+                "symbol": symbol,
+                "name_zh": name_zh,
+                "name_en": name_en,
+                "instrument_type": instrument_type,
+                "exchange_code": exchange_code,
+                "is_active": is_active,
+            },
+        )
 
 
 def _insert_source(
@@ -316,3 +375,70 @@ def test_source_status_stays_disabled_pending_permission_review(
     assert source["enabled"] is False
     assert source["usage_terms_reviewed"] is False
     assert source["public_redistribution_approved"] is False
+
+
+
+def test_instruments_api_lists_active_records_from_database(
+    api_test_context: tuple[TestClient, Any],
+) -> None:
+    client, session_factory = api_test_context
+    _insert_instrument(
+        session_factory,
+        symbol="0050",
+        name_zh="元大台灣50",
+        name_en="Yuanta Taiwan Top 50 ETF",
+    )
+    _insert_instrument(
+        session_factory,
+        symbol="0051",
+        name_zh="元大中型100",
+    )
+    _insert_instrument(
+        session_factory,
+        symbol="0052",
+        name_zh="富邦科技",
+        is_active=False,
+    )
+
+    response = client.get("/api/v1/instruments")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["count"] == 2
+    assert [item["symbol"] for item in payload["data"]] == ["0050", "0051"]
+    assert payload["data"][0]["name_zh"] == "元大台灣50"
+    assert all(item["symbol"] != "0052" for item in payload["data"])
+
+
+def test_instruments_api_searches_by_symbol_and_chinese_name(
+    api_test_context: tuple[TestClient, Any],
+) -> None:
+    client, session_factory = api_test_context
+    _insert_instrument(
+        session_factory,
+        symbol="0050",
+        name_zh="元大台灣50",
+    )
+    _insert_instrument(
+        session_factory,
+        symbol="0051",
+        name_zh="元大中型100",
+    )
+
+    symbol_response = client.get("/api/v1/instruments", params={"q": "0050"})
+    name_response = client.get("/api/v1/instruments", params={"q": "中型"})
+
+    assert symbol_response.status_code == 200
+    assert [item["symbol"] for item in symbol_response.json()["data"]] == ["0050"]
+    assert name_response.status_code == 200
+    assert [item["symbol"] for item in name_response.json()["data"]] == ["0051"]
+
+
+def test_instruments_api_validates_limit(
+    api_test_context: tuple[TestClient, Any],
+) -> None:
+    client, _ = api_test_context
+
+    response = client.get("/api/v1/instruments", params={"limit": 201})
+
+    assert response.status_code == 422
