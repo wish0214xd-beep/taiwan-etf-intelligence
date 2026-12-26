@@ -1,7 +1,11 @@
 import os
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Path as PathParam, Query
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.database import get_db
 
 APP_VERSION = "0.1.0"
 DEFAULT_CORS_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
@@ -54,6 +58,67 @@ def market_data_sources() -> dict[str, object]:
                 "note": "尚未完成公開再散布授權確認；目前不啟用自動擷取。",
             }
         ]
+    }
+
+
+@app.get("/api/v1/market-data/quotes/{symbol}", tags=["Market Data"])
+def public_market_quotes(
+    symbol: str = PathParam(
+        ...,
+        min_length=4,
+        max_length=6,
+        pattern=r"^[0-9A-Z]{4,6}$",
+        description="臺灣市場商品代號，例如 0050。",
+    ),
+    limit: int = Query(30, ge=1, le=500),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Return only valid quotes backed by an enabled, approved public data source.
+
+    This endpoint intentionally returns no rows for sources that have not passed
+    the terms-review, public-redistribution, and authorization timestamp checks.
+    """
+    rows = db.execute(
+        text(
+            """
+            SELECT
+                dq.symbol,
+                dq.trade_date,
+                dq.open_price,
+                dq.high_price,
+                dq.low_price,
+                dq.close_price,
+                dq.volume,
+                dq.turnover,
+                dq.source_published_at,
+                dq.fetched_at,
+                dq.quality_status,
+                ds.code AS source_code
+            FROM daily_quotes AS dq
+            INNER JOIN data_sources AS ds
+                ON ds.id = dq.source_id
+            WHERE dq.symbol = :symbol
+              AND dq.quality_status = 'valid'
+              AND ds.enabled = TRUE
+              AND ds.usage_terms_reviewed = TRUE
+              AND ds.public_redistribution_approved = TRUE
+              AND ds.authorization_confirmed_at IS NOT NULL
+            ORDER BY dq.trade_date DESC
+            LIMIT :limit
+            """
+        ),
+        {"symbol": symbol, "limit": limit},
+    ).mappings().all()
+
+    quotes = [dict(row) for row in rows]
+    return {
+        "symbol": symbol,
+        "count": len(quotes),
+        "data_status": "available" if quotes else "not_available",
+        "data": quotes,
+        "message": None
+        if quotes
+        else "目前沒有符合公開授權及資料品質條件的行情資料。",
     }
 
 
